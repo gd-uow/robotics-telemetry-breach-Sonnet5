@@ -1,0 +1,23 @@
+---
+# Robotics Telemetry Breach - sandbox provisioning
+#
+# Structure mirrors the KYPO/Cyber Range convention: a common "hosts" baseline
+# applied everywhere, then a role per topology host matching its inventory group.
+
+- name: Configure common baseline on all hosts
+  hosts: all
+  become: true
+  roles:
+    - hosts
+
+- name: Configure attacker workstation
+  hosts: attacker
+  become: true
+  roles:
+    - attacker
+
+- name: Configure telemetry backup server
+  hosts: server
+  become: true
+  roles:
+    - server

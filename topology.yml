@@ -1,0 +1,48 @@
+name: robotics-telemetry-breach-sandbox
+
+hosts:
+  - name: attacker
+    base_box:
+      image: kypo-kali-v2
+      mgmt_user: kali
+    flavor: c1.r2gb.d10gb
+
+  - name: server
+    hidden: false
+    base_box:
+      image: ub22.04.01x86
+      mgmt_user: ubuntu
+    flavor: c1.r2gb.d10gb
+    volumes:
+      - size: 10
+
+routers:
+  - name: router
+    base_box:
+      image: debian-12-x86_64
+      mgmt_user: debian
+    flavor: c1.r1gb.d10gb
+
+wan:
+  name: internet-connection
+  cidr: 100.100.100.0/24
+
+networks:
+  - name: lab-net
+    cidr: 10.10.30.0/24
+
+net_mappings:
+  - host: attacker
+    network: lab-net
+    ip: 10.10.30.10
+
+  - host: server
+    network: lab-net
+    ip: 10.10.30.20
+
+router_mappings:
+  - router: router
+    network: lab-net
+    ip: 10.10.30.1
+
+groups: []

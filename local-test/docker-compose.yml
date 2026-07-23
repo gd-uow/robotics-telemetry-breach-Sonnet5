@@ -1,0 +1,27 @@
+# Explicit unique project name: Docker Compose otherwise derives the project
+# name from the containing directory ("local-test"), which is NOT unique
+# across sibling game repos on the same machine and would make `down
+# --remove-orphans` remove other repos' containers sharing that same
+# default project name. Do not remove this.
+name: rtb-sonnet5
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    image: rtb-sonnet5-server:local
+    container_name: rtb-sonnet5-server
+    # Host ports are deliberately non-default and bound to 127.0.0.1 only,
+    # to avoid clashing with other services/containers on the same machine
+    # and to keep this test strictly local (never a public bind).
+    ports:
+      - "127.0.0.1:8092:80"
+      - "127.0.0.1:2225:22"
+    networks:
+      - rtb-sonnet5-net
+    tty: true
+
+networks:
+  rtb-sonnet5-net:
+    name: rtb-sonnet5-net

@@ -1,0 +1,12 @@
+---
+# Common baseline applied to every host in the topology.
+
+- name: Install common baseline packages
+  ansible.builtin.apt:
+    name:
+      - curl
+      - net-tools
+      - vim
+    state: present
+    update_cache: true
+    cache_valid_time: 3600

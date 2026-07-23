@@ -1,0 +1,7 @@
+reference/junior-hacker/
+docs/reference/skills/
+*.log
+.env
+*.token
+__pycache__/
+.DS_Store

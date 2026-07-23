@@ -1,0 +1,23 @@
+# Minimal base image for the local "server" test container.
+#
+# Deliberately does NOT pre-install apache2/openssh-server/researcher/etc:
+# that is the job of provisioning/roles/server, applied by `make apply-local`.
+# This image only provides what Ansible itself needs to manage the
+# container (python3) plus `sudo` so `become: true` works for the
+# non-privileged docker-exec user.
+
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV NEEDRESTART_MODE=a
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        python3 \
+        sudo \
+        iproute2 \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Keep the container alive; all real services are started by Ansible.
+CMD ["sleep", "infinity"]

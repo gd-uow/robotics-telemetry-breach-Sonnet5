@@ -1,0 +1,15 @@
+---
+# Ensure the attacker workstation has the recon/exploitation tools the
+# learner path needs. The KYPO kali base box normally ships these already;
+# this role just guarantees them for any base image.
+
+- name: Ensure recon and exploitation tools are present on the attacker workstation
+  ansible.builtin.apt:
+    name:
+      - nmap
+      - curl
+      - openssh-client
+      - unzip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600

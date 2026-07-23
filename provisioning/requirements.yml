@@ -1,0 +1,7 @@
+---
+# Ansible Galaxy collection requirements for this playbook.
+# Install with: ansible-galaxy collection install -r provisioning/requirements.yml
+collections:
+  - name: ansible.posix
+  - name: community.general
+  - name: community.docker

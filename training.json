@@ -1,0 +1,286 @@
+{
+  "title": "The Robotics Telemetry Breach",
+  "description": "A university robotics lab's forgotten telemetry backup server still runs a legacy CGI diagnostics endpoint with a safe, controlled simulation of the Shellshock vulnerability (CVE-2014-6271). Learners scan the target, enumerate the web server, discover the CGI endpoint, trigger the controlled vulnerability to recover SSH credentials, log in as `researcher`, extract a protected research archive, and submit the final flag.",
+  "prerequisites": [],
+  "outcomes": [
+    "You will learn how to perform basic reconnaissance and service discovery against a target host.",
+    "You will learn how to enumerate a web server and use robots.txt and CGI directories to find forgotten legacy endpoints.",
+    "You will learn how a Shellshock-style (CVE-2014-6271) vulnerability behaves and why unpatched legacy CGI scripts remain dangerous.",
+    "You will learn how to use recovered credentials to gain SSH access and extract password-protected sensitive data."
+  ],
+  "state": "UNRELEASED",
+  "show_stepper_bar": true,
+  "levels": [
+    {
+      "title": "Introduction",
+      "level_type": "INFO_LEVEL",
+      "order": 0,
+      "estimated_duration": 2,
+      "content": "# General information\n\n* Solving each level requires the answer from the previous level. Do not skip ahead.\n* This training is for educational purposes only, inside an isolated Cyber Range sandbox. Never run these techniques against systems you do not own or have written permission to test.\n* If you get stuck, use the hints attached to each level before searching outside the sandbox.\n\n# Storyline intro\n\nYou are a security intern at a university robotics lab. The lab's old **telemetry backup server** has not been touched in years -- it quietly logs sensor data from the robotics team's test rigs. Your supervisor, Dr. Osei, has asked you to run a routine security review of the box before it gets decommissioned.\n\n\"It's ancient,\" she warns you. \"It still has a CGI diagnostics page from a previous PhD student. Nobody remembers the login. See what you can find -- but be careful, there might be researcher data on there we still need.\"\n\nYour goal: get a foothold on the server, recover valid credentials, log in as the `researcher` account, and retrieve the protected research archive before the server is wiped."
+    },
+    {
+      "title": "Access level",
+      "level_type": "TRAINING_LEVEL",
+      "order": 1,
+      "estimated_duration": 3,
+      "content": "Before you scan anything, make sure you actually have basic network access to the target from your attacker workstation.\n\nEvery operating system ships a small command-line utility that sends ICMP echo request packets to a host and waits for an echo reply, so you can confirm the host is alive and reachable before spending time on a full port scan.\n\nRun that utility against the telemetry server's IP address (shown in your sandbox topology / `user_network_ip`). What is the name of this utility?",
+      "answer": "ping",
+      "answer_variable_name": null,
+      "solution": "The utility is `ping`, e.g. `ping -c 4 <target-ip>`.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Which layer are we testing?",
+          "content": "You're testing basic ICMP reachability, not a specific TCP/UDP service yet.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "Think sonar",
+          "content": "The tool's name describes the sound a sonar ping makes when it bounces back.",
+          "hint_penalty": 2,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 5,
+      "reference_solution": []
+    },
+    {
+      "title": "Service discovery",
+      "level_type": "TRAINING_LEVEL",
+      "order": 2,
+      "estimated_duration": 5,
+      "content": "Now that you've confirmed the server is alive, run a TCP port scan against it with `nmap` (e.g. `nmap -p- <target-ip>` or the default top-1000-port scan).\n\nTwo ports come back open: one is the standard port for secure remote shell access, and the other serves a website.\n\nWhich port number is the **SSH** service listening on? You'll need this later to log back in once you have credentials.",
+      "answer": "22",
+      "answer_variable_name": null,
+      "solution": "`nmap` reports port `22/tcp open ssh`.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Well-known ports",
+          "content": "SSH has used the same default port since forever -- it's in `/etc/services`.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "Not the web port",
+          "content": "Don't confuse this with the HTTP port you also saw in the scan output.",
+          "hint_penalty": 1,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 5,
+      "reference_solution": []
+    },
+    {
+      "title": "Web enumeration",
+      "level_type": "TRAINING_LEVEL",
+      "order": 3,
+      "estimated_duration": 8,
+      "content": "Your scan also showed an open web port. Point your browser (or `curl`) at `http://<target-ip>:<port>/` and look around:\n\n- Read the homepage.\n- Check for a `robots.txt` file -- it often lists paths the site owner doesn't want crawled, which is a great hint list for a security review.\n\nWhich port did you use to reach the web application in your browser?",
+      "answer": "80",
+      "answer_variable_name": null,
+      "solution": "The web application is served on the standard HTTP port, `80`.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Standard web port",
+          "content": "Unless told otherwise, browsers default to this port for `http://` URLs.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "Check robots.txt",
+          "content": "Try `curl http://<target-ip>/robots.txt` -- note any `Disallow:` entries for later.",
+          "hint_penalty": 1,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 5,
+      "reference_solution": []
+    },
+    {
+      "title": "Find the CGI endpoint",
+      "level_type": "TRAINING_LEVEL",
+      "order": 4,
+      "estimated_duration": 8,
+      "content": "The `robots.txt` file disallows crawling of a `/cgi-bin/` directory -- a strong signal that something interesting (and old) lives there. Legacy CGI scripts are exactly the kind of forgotten diagnostic tooling Dr. Osei warned you about.\n\nEnumerate `/cgi-bin/` (try common diagnostic-sounding script names, or check the homepage source/comments for a hint) until you find the working CGI script.\n\nWhat is the full path of the CGI endpoint, exactly as you'd request it in a URL?",
+      "answer": "/cgi-bin/telemetry.cgi",
+      "answer_variable_name": null,
+      "solution": "`http://<target-ip>/cgi-bin/telemetry.cgi` -- the legacy telemetry diagnostics script.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Follow the disallow",
+          "content": "`robots.txt` told you which directory to look in.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "Telemetry server, telemetry script",
+          "content": "The script name matches what this server is used for.",
+          "hint_penalty": 2,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 10,
+      "reference_solution": []
+    },
+    {
+      "title": "Identify Shellshock-style behaviour",
+      "level_type": "TRAINING_LEVEL",
+      "order": 5,
+      "estimated_duration": 10,
+      "content": "This CGI script was written long before 2014 patched Bash's function-export parsing bug, widely known as **Shellshock** (CVE-2014-6271). This sandbox simulates that same class of bug in a safe, controlled way so you can learn how it behaves.\n\nSend a request to `telemetry.cgi` with a crafted header value that starts with the classic Shellshock magic bytes, e.g.:\n\n```\ncurl -s http://<target-ip>/cgi-bin/telemetry.cgi -A '() { :; }; echo; whoami'\n```\n\nNotice the injected command's output comes back in the response, instead of the script behaving like a normal diagnostics page. What is the common name of this class of vulnerability?",
+      "answer": "Shellshock",
+      "answer_variable_name": null,
+      "solution": "This is a **Shellshock**-style vulnerability (CVE-2014-6271): a crafted environment-variable value beginning with `() { :; };` causes the shell to execute trailing commands.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Year 2014",
+          "content": "One of the most famous Bash CVEs from 2014 shares this exact `() { :; };` payload shape.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "It rhymes with 'shock'",
+          "content": "The bug's nickname evokes a sudden jolt to a shell.",
+          "hint_penalty": 2,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 15,
+      "reference_solution": []
+    },
+    {
+      "title": "Recover credentials",
+      "level_type": "TRAINING_LEVEL",
+      "order": 6,
+      "estimated_duration": 10,
+      "content": "This training sandbox only allows a small, safe set of commands through the CGI endpoint: `whoami`, `id`, and reading the hidden credentials file. Any other command is blocked and returns a safe message -- this is a controlled simulation, not real unrestricted code execution.\n\nUse the same Shellshock-style payload technique to read the hidden credentials file at `/opt/telemetry/.researcher-creds`, for example:\n\n```\ncurl -s http://<target-ip>/cgi-bin/telemetry.cgi \\\n  -A '() { :; }; echo; cat /opt/telemetry/.researcher-creds'\n```\n\nThe file reveals an `SSH_USER` and `SSH_PASS` pair. What is the SSH username you recovered? (Keep the password handy for the next level -- you will need it to log in, but you won't submit it here.)",
+      "answer": "researcher",
+      "answer_variable_name": null,
+      "solution": "The hidden credentials file contains `SSH_USER=researcher` and `SSH_PASS=Researcher123!`.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Blocked commands",
+          "content": "If your command comes back blocked, check you copied the payload format exactly.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "Read the file",
+          "content": "The allow-listed `cat` target is `/opt/telemetry/.researcher-creds`.",
+          "hint_penalty": 2,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 15,
+      "reference_solution": []
+    },
+    {
+      "title": "SSH access",
+      "level_type": "TRAINING_LEVEL",
+      "order": 7,
+      "estimated_duration": 8,
+      "content": "Use the recovered username and password to log in over SSH on port 22:\n\n```\nssh researcher@<target-ip>\n```\n\nOnce logged in, run `whoami` to confirm which account you're operating as. What does it print?",
+      "answer": "researcher",
+      "answer_variable_name": null,
+      "solution": "`whoami` prints `researcher`, confirming the login worked.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Password prompt",
+          "content": "Use the `SSH_PASS` value you recovered from the hidden credentials file.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "Confirm your identity",
+          "content": "`whoami` simply echoes back the currently logged-in user.",
+          "hint_penalty": 1,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 10,
+      "reference_solution": []
+    },
+    {
+      "title": "Extract research archive",
+      "level_type": "TRAINING_LEVEL",
+      "order": 8,
+      "estimated_duration": 10,
+      "content": "Look around the `researcher` home directory (`ls -la ~`). You'll find a `notes.txt` file and a password-protected zip archive containing the lab's research data.\n\nRead `notes.txt` for a clue about the archive password, then extract the archive, e.g.:\n\n```\nunzip -P '<password-from-notes>' research-archive.zip\n```\n\nWhat is the exact filename of the protected archive you extracted?",
+      "answer": "research-archive.zip",
+      "answer_variable_name": null,
+      "solution": "The archive is `research-archive.zip`, extracted using the password noted in `notes.txt`.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Check your home directory",
+          "content": "`ls -la` in the researcher's home directory lists every file, including notes.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "Read before you unzip",
+          "content": "`notes.txt` spells out the archive password in plain text.",
+          "hint_penalty": 1,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 10,
+      "reference_solution": []
+    },
+    {
+      "title": "Final flag",
+      "level_type": "TRAINING_LEVEL",
+      "order": 9,
+      "estimated_duration": 5,
+      "content": "Inside the extracted archive is a file named `final-evidence.txt`. Open it:\n\n```\ncat final-evidence.txt\n```\n\nSubmit the flag it contains.",
+      "answer": "FLAG{telemetry_cgi_chain_complete}",
+      "answer_variable_name": null,
+      "solution": "`final-evidence.txt` contains `FLAG{telemetry_cgi_chain_complete}`.",
+      "solution_penalized": false,
+      "hints": [
+        {
+          "title": "Look inside the archive",
+          "content": "The flag file sits at the top level of the extracted archive.",
+          "hint_penalty": 1,
+          "order": 0
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 20,
+      "reference_solution": []
+    },
+    {
+      "title": "Feedback / assessment",
+      "level_type": "INFO_LEVEL",
+      "order": 10,
+      "estimated_duration": 2,
+      "content": "# Well done!\n\nYou walked the full chain a real assessment would follow on a forgotten legacy server:\n\n1. Confirmed reachability and discovered open services (SSH + HTTP).\n2. Enumerated the web app and found a disallowed `/cgi-bin/` path via `robots.txt`.\n3. Located an old, unpatched CGI diagnostics script.\n4. Recognised Shellshock-style behaviour (CVE-2014-6271) in a safe, controlled simulation.\n5. Used the (allow-listed) vulnerability to recover credentials rather than guessing them.\n6. Logged in over SSH with the recovered account and found sensitive, password-protected data.\n7. Extracted the archive and retrieved the final evidence.\n\n## Why this matters\n\nReal Shellshock-affected systems allowed **arbitrary** command execution through any CGI script that exported attacker-controlled environment variables into Bash -- not just a safe allow-list. Old, forgotten internal tools (like this \"telemetry backup server\") are exactly where unpatched, decade-old vulnerabilities tend to survive the longest, because nobody remembers they're internet- or network-reachable at all.\n\n## Takeaways\n\n- Inventory and patch (or retire) legacy CGI/web services, even internal ones.\n- Never store credentials in plaintext files reachable by a web-facing process.\n- `robots.txt` is a hint for crawlers, not an access control -- don't rely on it to hide paths.\n\nThank you for completing **The Robotics Telemetry Breach**. If you have feedback on this training, please share it with your instructor."
+    }
+  ],
+  "estimated_duration": 71,
+  "variant_sandboxes": false
+}

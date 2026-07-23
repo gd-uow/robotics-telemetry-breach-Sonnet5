@@ -1,0 +1,164 @@
+---
+# Robotics Telemetry Breach - telemetry backup server role.
+#
+# Configures: Apache2 with CGI enabled, OpenSSH server, the `researcher`
+# Linux user, the web content, the controlled Shellshock-style CGI
+# diagnostics endpoint, the hidden credentials file, and the protected
+# research archive.
+
+- name: Install required packages
+  ansible.builtin.apt:
+    name:
+      - apache2
+      - openssh-server
+      - zip
+      - unzip
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable Apache CGI module (mod_cgid)
+  community.general.apache2_module:
+    name: cgid
+    state: present
+
+- name: Ensure sshd privilege separation directory exists
+  ansible.builtin.file:
+    path: /run/sshd
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Create researcher user account
+  ansible.builtin.user:
+    name: "{{ researcher_username }}"
+    password: "{{ researcher_password | password_hash('sha512') }}"
+    shell: /bin/bash
+    create_home: true
+    state: present
+
+- name: Ensure web root exists
+  ansible.builtin.file:
+    path: "{{ web_root }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Deploy web homepage
+  ansible.builtin.template:
+    src: index.html.j2
+    dest: "{{ web_root }}/index.html"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Deploy robots.txt
+  ansible.builtin.template:
+    src: robots.txt.j2
+    dest: "{{ web_root }}/robots.txt"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Ensure CGI directory exists
+  ansible.builtin.file:
+    path: "{{ cgi_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Deploy telemetry CGI diagnostics script
+  ansible.builtin.template:
+    src: telemetry.cgi.j2
+    dest: "{{ cgi_dir }}/{{ cgi_endpoint }}"
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Ensure telemetry config directory exists
+  ansible.builtin.file:
+    path: "{{ hidden_creds_path | dirname }}"
+    state: directory
+    owner: root
+    group: www-data
+    mode: '0750'
+
+- name: Deploy hidden researcher credentials file
+  ansible.builtin.template:
+    src: researcher-creds.j2
+    dest: "{{ hidden_creds_path }}"
+    owner: root
+    group: www-data
+    mode: '0640'
+
+- name: Deploy researcher notes file
+  ansible.builtin.template:
+    src: notes.txt.j2
+    dest: "/home/{{ researcher_username }}/notes.txt"
+    owner: "{{ researcher_username }}"
+    group: "{{ researcher_username }}"
+    mode: '0640'
+
+- name: Create temporary evidence file for archiving
+  ansible.builtin.template:
+    src: final-evidence.txt.j2
+    dest: /tmp/final-evidence.txt
+    owner: root
+    mode: '0600'
+
+- name: Create password-protected research archive
+  # No core/collection module supports password-protected zip creation
+  # (ansible.builtin.archive and community.general.archive both lack a
+  # password option), so the `zip` command is required here.
+  ansible.builtin.command:
+    cmd: >-
+      zip -j -P {{ archive_password }}
+      /home/{{ researcher_username }}/{{ research_archive_name }}
+      /tmp/final-evidence.txt
+    creates: "/home/{{ researcher_username }}/{{ research_archive_name }}"
+
+- name: Remove temporary evidence file
+  ansible.builtin.file:
+    path: /tmp/final-evidence.txt
+    state: absent
+
+- name: Set ownership and permissions on research archive
+  ansible.builtin.file:
+    path: "/home/{{ researcher_username }}/{{ research_archive_name }}"
+    owner: "{{ researcher_username }}"
+    group: "{{ researcher_username }}"
+    mode: '0640'
+
+- name: Start and enable Apache2
+  block:
+    - name: Start and enable apache2 via the service manager
+      ansible.builtin.service:
+        name: apache2
+        state: started
+        enabled: true
+  rescue:
+    # Local Docker test containers (used by `make apply-local`) have no init
+    # system managing services, so the service module cannot control
+    # apache2 there. Fall back to starting the daemon directly; idempotent
+    # via the `creates` pidfile check. Real Cyber Range VMs have a working
+    # init system and always use the block above.
+    - name: Start apache2 directly (no init system available)
+      ansible.builtin.command:
+        cmd: apache2ctl start
+        creates: /var/run/apache2/apache2.pid
+
+- name: Start and enable SSH
+  block:
+    - name: Start and enable ssh via the service manager
+      ansible.builtin.service:
+        name: ssh
+        state: started
+        enabled: true
+  rescue:
+    - name: Start sshd directly (no init system available)
+      ansible.builtin.command:
+        cmd: /usr/sbin/sshd
+        creates: /run/sshd.pid

@@ -1,0 +1,46 @@
+#!/bin/bash
+# Legacy telemetry diagnostics CGI script.
+#
+# Controlled Shellshock-style (CVE-2014-6271) simulation for training only.
+#
+# This script deliberately does NOT rely on an actual unpatched Bash binary.
+# Instead it parses the incoming User-Agent header for the classic
+# "() { :; }; <command>" Shellshock payload shape itself, then only ever
+# executes a small allow-listed set of commands. Anything else is safely
+# blocked. This reproduces the observable behaviour a learner needs to
+# recognise (crafted header -> unexpected command output) without any real
+# arbitrary code execution risk.
+
+HIDDEN_CREDS_PATH="{{ hidden_creds_path }}"
+
+echo "Content-Type: text/plain"
+echo ""
+
+UA="$HTTP_USER_AGENT"
+
+# Match: () { :; }; <trailing command>
+if [[ "$UA" =~ ^\(\)[[:space:]]*\{[[:space:]]*:\;[[:space:]]*\}\;[[:space:]]*(.*)$ ]]; then
+    CMD="${BASH_REMATCH[1]}"
+    # Some textbook Shellshock PoCs prefix the payload with "echo;" - strip it.
+    CMD="$(echo "$CMD" | sed -E 's/^[[:space:]]*echo;?[[:space:]]*//' | xargs)"
+
+    case "$CMD" in
+        "whoami")
+            whoami
+            ;;
+        "id")
+            id
+            ;;
+        "cat $HIDDEN_CREDS_PATH")
+            cat "$HIDDEN_CREDS_PATH"
+            ;;
+        *)
+            echo "BLOCKED: command not permitted in this training sandbox."
+            ;;
+    esac
+else
+    echo "Telemetry Diagnostics v1.2 - legacy backup server"
+    echo "Usage: this endpoint expects a diagnostic probe request."
+fi
+
+exit 0

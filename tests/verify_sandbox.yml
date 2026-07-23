@@ -1,0 +1,142 @@
+---
+# Sandbox state validation: proves the services, users, files, permissions
+# and web/CGI content the game depends on actually exist and behave as
+# expected on the telemetry server.
+
+- name: Verify sandbox state on the telemetry server
+  hosts: server
+  become: true
+  vars_files:
+    - ../provisioning/vars.local.yml
+  tasks:
+    - name: Gather service facts (informational)
+      # In minimal init-less containers used for local testing this may
+      # return no useful data (no systemd/dbus is actually running), so it
+      # is informational only. The wait_for checks below are the
+      # authoritative proof that apache2/sshd are actually listening.
+      ansible.builtin.service_facts:
+      ignore_errors: true
+
+    - name: Confirm SSH is listening
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 22
+        timeout: 5
+
+    - name: Confirm Apache is listening
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 80
+        timeout: 5
+
+    - name: Look up the researcher user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ researcher_username }}"
+
+    - name: Look up the www-data group
+      ansible.builtin.getent:
+        database: group
+        key: www-data
+
+    - name: Stat the researcher home directory
+      ansible.builtin.stat:
+        path: "/home/{{ researcher_username }}"
+      register: researcher_home
+
+    - name: Stat the web homepage
+      ansible.builtin.stat:
+        path: "{{ web_root }}/index.html"
+      register: st_index
+
+    - name: Stat robots.txt
+      ansible.builtin.stat:
+        path: "{{ web_root }}/robots.txt"
+      register: st_robots
+
+    - name: Stat the CGI diagnostics script
+      ansible.builtin.stat:
+        path: "{{ cgi_dir }}/{{ cgi_endpoint }}"
+      register: st_cgi
+
+    - name: Stat the hidden credentials file
+      ansible.builtin.stat:
+        path: "{{ hidden_creds_path }}"
+      register: st_creds
+
+    - name: Stat the researcher notes file
+      ansible.builtin.stat:
+        path: "/home/{{ researcher_username }}/notes.txt"
+      register: st_notes
+
+    - name: Stat the research archive
+      ansible.builtin.stat:
+        path: "/home/{{ researcher_username }}/{{ research_archive_name }}"
+      register: st_archive
+
+    - name: Assert users, files and permissions are correct
+      ansible.builtin.assert:
+        that:
+          - researcher_home.stat.exists
+          - researcher_home.stat.isdir
+          - researcher_home.stat.pw_name == researcher_username
+          - st_index.stat.exists
+          - st_index.stat.mode == '0644'
+          - st_robots.stat.exists
+          - st_cgi.stat.exists
+          - st_cgi.stat.executable
+          - st_cgi.stat.mode == '0755'
+          - st_creds.stat.exists
+          - st_creds.stat.mode == '0640'
+          - st_creds.stat.gr_name == 'www-data'
+          - st_notes.stat.exists
+          - st_notes.stat.pw_name == researcher_username
+          - st_archive.stat.exists
+          - st_archive.stat.pw_name == researcher_username
+        fail_msg: "One or more expected files/permissions/ownership are incorrect"
+        success_msg: "All expected files, permissions and ownership are correct"
+
+    - name: Fetch the web homepage
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:80/index.html"
+        return_content: true
+      register: web_index
+
+    - name: Fetch robots.txt
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:80/robots.txt"
+        return_content: true
+      register: web_robots
+
+    - name: Call the CGI endpoint normally (no exploit payload)
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:80/cgi-bin/{{ cgi_endpoint }}"
+        return_content: true
+      register: cgi_normal
+
+    - name: Call the CGI endpoint with an allow-listed Shellshock-style payload (whoami)
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:80/cgi-bin/{{ cgi_endpoint }}"
+        return_content: true
+        headers:
+          User-Agent: "() { :; }; echo; whoami"
+      register: cgi_whoami
+
+    - name: Call the CGI endpoint with a blocked payload
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:80/cgi-bin/{{ cgi_endpoint }}"
+        return_content: true
+        headers:
+          User-Agent: "() { :; }; echo; rm -rf /"
+      register: cgi_blocked
+
+    - name: Assert web content and controlled CGI behaviour are correct
+      ansible.builtin.assert:
+        that:
+          - "'Telemetry Backup Server' in web_index.content"
+          - "'Disallow: /cgi-bin/' in web_robots.content"
+          - "'Telemetry Diagnostics' in cgi_normal.content"
+          - "'www-data' in cgi_whoami.content"
+          - "'BLOCKED' in cgi_blocked.content"
+        fail_msg: "Web content or controlled CGI behaviour did not match expectations"
+        success_msg: "Web content and controlled CGI behaviour are correct"

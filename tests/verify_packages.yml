@@ -1,0 +1,21 @@
+---
+# Package validation: proves the required OS packages were actually
+# installed on the telemetry server by the server role.
+
+- name: Verify required packages are installed on the telemetry server
+  hosts: server
+  become: true
+  tasks:
+    - name: Gather package facts
+      ansible.builtin.package_facts:
+        manager: apt
+
+    - name: Assert required packages are present
+      ansible.builtin.assert:
+        that:
+          - "'apache2' in ansible_facts.packages"
+          - "'openssh-server' in ansible_facts.packages"
+          - "'zip' in ansible_facts.packages"
+          - "'unzip' in ansible_facts.packages"
+        fail_msg: "One or more required packages (apache2, openssh-server, zip, unzip) are missing"
+        success_msg: "All required packages are installed"
